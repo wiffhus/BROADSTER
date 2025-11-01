@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Broadster</title>
+    <style>
+        body {
+            background-color: #e0e0e0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+                         "Helvetica Neue", "Arial", sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .window {
+            width: 800px;
+            background-color: #f0f0f0;
+            border: 2px solid #333;
+            border-radius: 8px;
+            box-shadow: 5px 5px 10px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+        }
+        .title-bar {
+            background-color: #ccc;
+            border-bottom: 2px solid #333;
+            padding: 5px 10px;
+            text-align: center;
+            font-weight: bold;
+            user-select: none;
+        }
+        .content {
+            padding: 20px;
+            display: flex;
+            gap: 20px;
+        }
+        .box {
+            width: 50%;
+        }
+        h2 {
+            margin-top: 0;
+            font-size: 18px;
+            border-bottom: 1px solid #aaa;
+            padding-bottom: 5px;
+        }
+        textarea {
+            width: 100%;
+            height: 300px;
+            box-sizing: border-box;
+            padding: 8px;
+            border: 1px solid #999;
+            border-radius: 4px;
+            font-size: 14px;
+            background-color: #fff;
+            margin: 0;
+        }
+        #suggestions {
+            background-color: #f9f9f9;
+            border-color: #aaa;
+            white-space: pre-wrap; /* AIの改行をそのまま表示 */
+            overflow-y: auto;
+        }
+        .button-group {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        /* 録音ボタン (メイン) */
+        button.record-button {
+            padding: 10px 15px;
+            font-size: 16px;
+            cursor: pointer;
+            border: 1px solid #888;
+            border-radius: 4px;
+            font-weight: bold;
+            width: 100%;
+            background-color: #a0e0a0; /* 緑 */
+        }
+        button.record-button.recording {
+            background-color: #e0a0a0; /* 赤 */
+        }
+        /* AI提案ボタン (サブ) */
+        button.ai-button {
+            padding: 8px 12px;
+            font-size: 14px;
+            cursor: pointer;
+            background-color: #ddd;
+            border: 1px solid #888;
+            border-radius: 4px;
+            width: 100%;
+            margin-top: 10px;
+        }
+        button:hover { background-color: #ccc; }
+        button:disabled {
+            background-color: #ccc;
+            color: #888;
+            cursor: default;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="window">
+        <div class="title-bar">
+            Broadster (Live Topic Assistant)
+        </div>
+        <div class="content">
+            <div class="box">
+                <h2>Live Transcript (by Browser)</h2>
+                <textarea id="transcript" placeholder="録音ボタンを押して話してください..."></textarea>
+                <div class="button-group">
+                    <button class="record-button" id="recordButton" onclick="toggleRecording()">
+                        Start Recording
+                    </button>
+                </div>
+            </div>
+            
+            <div class="box">
+                <h2>AI Topic Suggestions</h2>
+                <textarea id="suggestions" placeholder="AIの提案がここに表示されます..." readonly></textarea>
+                <button class="ai-button" id="aiButton" onclick="getTopicIdeas()">
+                    Get Topic Ideas (from Transcript)
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Web Speech API (ブラウザの文字起こし) の設定 ---
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        let recognition;
+        let isRecording = false;
+        const transcriptArea = document.getElementById('transcript');
+        const recordButton = document.getElementById('recordButton');
+
+        if (SpeechRecognition) {
+            recognition = new SpeechRecognition();
+            recognition.lang = 'ja-JP'; // 日本語設定
+            recognition.continuous = true; // 話し続けても認識を続ける
+            recognition.interimResults = true; // 途中の結果も表示する
+
+            // 話した結果が来たら
+            recognition.onresult = (event) => {
+                let finalTranscript = '';
+                let interimTranscript = '';
+                
+                for (let i = event.resultIndex; i < event.results.length; ++i) {
+                    if (event.results[i].isFinal) {
+                        finalTranscript += event.results[i][0].transcript;
+                    } else {
+                        interimTranscript += event.results[i][0].transcript;
+                    }
+                }
+                // 確定したテキストだけを溜めていく (途中のテキストは上書き)
+                transcriptArea.value = transcriptArea.dataset.final || ''; // 溜めたテキスト
+                transcriptArea.value += finalTranscript;
+                transcriptArea.value += ` ${interimTranscript}`; // 認識中のテキスト
+                
+                // 確定分を溜めておく
+                if (finalTranscript) {
+                    transcriptArea.dataset.final = (transcriptArea.dataset.final || '') + finalTranscript;
+                }
+            };
+            
+            // 録音が終わったら
+            recognition.onend = () => {
+                if (isRecording) {
+                    recognition.start(); // 途切れても録音中なら再開
+                } else {
+                    recordButton.textContent = 'Start Recording';
+                    recordButton.classList.remove('recording');
+                }
+            };
+
+        } else {
+            alert("ごめん！このブラウザはWeb Speech APIに対応してないみたい… (ChromeやEdgeを試してみて)");
+            recordButton.disabled = true;
+        }
+
+        // 録音開始/停止ボタン
+        function toggleRecording() {
+            if (!recognition) return;
+
+            isRecording = !isRecording;
+            if (isRecording) {
+                transcriptArea.dataset.final = ''; // 溜めたテキストをリセット
+                transcriptArea.value = '';
+                recognition.start();
+                recordButton.textContent = 'Stop Recording';
+                recordButton.classList.add('recording');
+            } else {
+                recognition.stop();
+                recordButton.textContent = 'Start Recording';
+                recordButton.classList.remove('recording');
+            }
+        }
+
+        // --- AIに話題の提案を依頼する (FREETと同じ仕組み) ---
+        async function getTopicIdeas() {
+            const transcript = transcriptArea.dataset.final || transcriptArea.value; // 確定したテキスト
+            const suggestionsArea = document.getElementById('suggestions');
+            const aiButton = document.getElementById('aiButton');
+
+            if (!transcript) {
+                suggestionsArea.value = "文字起こしされたテキストがありません。";
+                return;
+            }
+
+            aiButton.disabled = true;
+            aiButton.textContent = "AI is thinking...";
+            suggestionsArea.value = "AIが次の話題を考えています...";
+
+            try {
+                const response = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    // "text" として文字起こし内容を送る
+                    body: JSON.stringify({ text: transcript }),
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(errorData.error || `Server error: ${response.status}`);
+                }
+
+                const data = await response.json();
+                suggestionsArea.value = data.suggestion || "Sorry, AI couldn't get ideas.";
+
+            } catch (error) {
+                console.error('Error:', error);
+                suggestionsArea.value = `Error: ${error.message}`;
+            } finally {
+                aiButton.disabled = false;
+                aiButton.textContent = "Get Topic Ideas (from Transcript)";
+            }
+        }
+    </script>
+
+</body>
+</html>
